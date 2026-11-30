@@ -16,28 +16,54 @@ fun KslComputeShader(
     block: KslProgram.() -> Unit
 ): KslComputeShader {
     val shader = KslComputeShader(name, sharedBy)
-    shader.program.apply {
-        block()
-    }
+    if (sharedBy == null) shader.program.block() else shader.buildWhenAsked(block)
     return shader
 }
 
 /**
  * A compute shader of a KSL program. Shaders made with the same [sharedBy] key must be of the same program: the first one's
  * layout and generated code are kept and given to the others, which then generate nothing, as a renderer making many
- * shaders of one program, each with its own bindings, would otherwise generate the same code each time.
+ * shaders of one program, each with its own bindings, would otherwise generate the same code each time. A shader made
+ * by the builder function with a [sharedBy] key builds its program only when it is asked for: one given the first's code,
+ * where that program has no listeners, never builds its own.
  */
 open class KslComputeShader(name: String, private val sharedBy: Any? = null) : ComputeShader(name) {
 
-    val program = KslProgram(name)
+    private var build: (KslProgram.() -> Unit)? = null
+    private val made = lazy {
+        KslProgram(name).also { program ->
+            build?.let { block ->
+                build = null
+                programsBuilt++
+                program.block()
+            }
+        }
+    }
+    val program: KslProgram by made
+
+    // Whether the program's listeners are to be told of the pipeline: false only for a shader given a program's code
+    // that has none.
+    private var listened = true
+
+    internal fun buildWhenAsked(block: KslProgram.() -> Unit) {
+        build = block
+    }
 
     override fun createPipeline(computePass: ComputePass): ComputePipeline {
         val made = sharedBy?.let { key -> generated[key] }
         if (made != null) {
+            listened = made.listened
             return ComputePipeline(name, made.layouts, made.workGroupSize) { made.code }
         }
         return generate().also { pipeline ->
-            sharedBy?.let { key -> generated[key] = Generated(pipeline.bindGroupLayouts, pipeline.workGroupSize, pipeline.shaderCode) }
+            sharedBy?.let { key ->
+                generated[key] = Generated(
+                    pipeline.bindGroupLayouts,
+                    pipeline.workGroupSize,
+                    pipeline.shaderCode,
+                    program.shaderListeners.isNotEmpty(),
+                )
+            }
         }
     }
 
@@ -63,7 +89,12 @@ open class KslComputeShader(name: String, private val sharedBy: Any? = null) : C
         )
     }
 
-    private class Generated(val layouts: BindGroupLayouts, val workGroupSize: Vec3i, val code: ComputeShaderCode)
+    private class Generated(
+        val layouts: BindGroupLayouts,
+        val workGroupSize: Vec3i,
+        val code: ComputeShaderCode,
+        val listened: Boolean,
+    )
 
     companion object {
         /** The layout and code first generated for each [sharedBy] key: pipelines are made on the render thread alone. */
@@ -72,10 +103,15 @@ open class KslComputeShader(name: String, private val sharedBy: Any? = null) : C
         /** How many compute programs have had their code generated. */
         var programsGenerated = 0
             private set
+
+        /** How many programs given to the builder function with a [sharedBy] key have been built. */
+        var programsBuilt = 0
+            private set
     }
 
     override fun pipelineCreated(pipeline: ComputePipeline) {
         super.pipelineCreated(pipeline)
+        if (!listened) return
         pipeline.onUpdatePipelineData += {
             for (i in program.shaderListeners.indices) {
                 program.shaderListeners[i].onUpdateComputeData(it)
