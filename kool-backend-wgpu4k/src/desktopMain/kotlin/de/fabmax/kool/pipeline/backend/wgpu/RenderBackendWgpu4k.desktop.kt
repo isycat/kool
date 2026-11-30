@@ -45,8 +45,10 @@ import java.lang.foreign.MemorySegment
 internal actual fun isRenderBackendWgpu4kSupported(): Boolean = true
 
 internal actual suspend fun createRenderBackendWgpu4k(ctx: KoolContext): RenderBackendWgpu4k {
-    LibraryLoader.load()
-    val wgpu = createInstance(backendFromEnv()) ?: error("fail to wgpu instance")
+    val wgpu = WgpuAhead.take() ?: run {
+        LibraryLoader.load()
+        createInstance(backendFromEnv()) ?: error("fail to wgpu instance")
+    }
     WgpuReport.instance = wgpu.handler.handler.handler
     return when (val subsystem = KoolSystem.configJvm.windowSubsystem) {
         is HeadlessWindowSubsystem -> headlessBackend(ctx, wgpu, subsystem)
@@ -60,7 +62,7 @@ internal actual suspend fun createRenderBackendWgpu4k(ctx: KoolContext): RenderB
  * The backend wgpu's own WGPU_BACKEND variable names (vulkan, dx12, metal, gl), as wgpu's applications read it; wgpu-native
  * reads it for none of its own, so every backend is tried where it is unset or names another.
  */
-private fun backendFromEnv(): WGPUInstanceBackend? = when (System.getenv("WGPU_BACKEND")?.trim()?.lowercase()) {
+internal fun backendFromEnv(): WGPUInstanceBackend? = when (System.getenv("WGPU_BACKEND")?.trim()?.lowercase()) {
     "vulkan", "vk" -> WGPUInstanceBackend.Vulkan
     "dx12", "d3d12" -> WGPUInstanceBackend.DX12
     "metal", "mtl" -> WGPUInstanceBackend.Metal
