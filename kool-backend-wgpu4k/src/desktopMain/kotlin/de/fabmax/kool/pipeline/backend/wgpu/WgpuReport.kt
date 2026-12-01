@@ -45,4 +45,57 @@ object WgpuReport {
                 .filterValues { it > 0 }
         }
     }
+    private val memoryHeld: MethodHandle? by lazy {
+        SymbolLookup.loaderLookup().find("wgpuDittoMemoryHeld").map {
+            Linker.nativeLinker().downcallHandle(it, FunctionDescriptor.of(ValueLayout.JAVA_LONG, ValueLayout.ADDRESS, ValueLayout.JAVA_LONG))
+        }.orElse(null)
+    }
+
+    /**
+     * The GPU memory wgpu itself holds now, by memory type: each type wgpu allocated in, with its Vulkan property flags,
+     * the bytes and allocations held; and how many command encoders it made, each with its own pool of the driver's
+     * memory for commands. Null where the library can't say (no Vulkan backend, or a library without the count).
+     */
+    fun memory(): GpuMemory? {
+        val call = memoryHeld ?: return null
+        Arena.ofConfined().use { arena ->
+            val size = ValueLayout.JAVA_LONG.byteSize()
+            val numbers = arena.allocate(MEMORY_NUMBERS * size)
+            val written = (call.invokeWithArguments(numbers, MEMORY_NUMBERS.toLong()) as Long).toInt()
+            if (written < MEMORY_NUMBERS) return null
+            val types = (0 until MEMORY_TYPES).map { type ->
+                val at = type * TYPE_NUMBERS
+                GpuMemory.Type(
+                    type,
+                    numbers.getAtIndex(ValueLayout.JAVA_LONG, at.toLong()).toInt(),
+                    numbers.getAtIndex(ValueLayout.JAVA_LONG, at + 1L),
+                    numbers.getAtIndex(ValueLayout.JAVA_LONG, at + 2L),
+                )
+            }.filter { it.allocations > 0 }
+            return GpuMemory(types, numbers.getAtIndex(ValueLayout.JAVA_LONG, MEMORY_NUMBERS - 1L))
+        }
+    }
+
+    // Vulkan's most memory types, and each one's numbers: its flags, bytes and allocations; the encoders after them all.
+    private const val MEMORY_TYPES = 32
+    private const val TYPE_NUMBERS = 3
+    private const val MEMORY_NUMBERS = MEMORY_TYPES * TYPE_NUMBERS + 1
+}
+
+/** What wgpu holds of GPU memory ([WgpuReport.memory]): by memory type, and the command encoders it made. */
+class GpuMemory(val types: List<Type>, val encoders: Long) {
+    /** A memory type's [index], its Vulkan property [flags], and the [bytes] and [allocations] wgpu holds in it. */
+    class Type(val index: Int, val flags: Int, val bytes: Long, val allocations: Long) {
+        /** Whether the CPU can reach it: memory in the process's own address space, as the driver maps it. */
+        val hostVisible: Boolean get() = flags and HOST_VISIBLE != 0
+
+        /** Whether it is the GPU's own. */
+        val deviceLocal: Boolean get() = flags and DEVICE_LOCAL != 0
+    }
+
+    private companion object {
+        // VkMemoryPropertyFlagBits.
+        const val DEVICE_LOCAL = 1
+        const val HOST_VISIBLE = 2
+    }
 }
