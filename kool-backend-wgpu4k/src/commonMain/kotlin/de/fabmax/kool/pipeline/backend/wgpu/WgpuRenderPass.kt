@@ -315,6 +315,11 @@ abstract class WgpuRenderPass(
         }
 
         override fun doRelease() {
+            // The views first: each holds its image, and wgpu frees an image's memory only once nothing holds it.
+            // Left open, every image a pass was ever resized from stayed on the GPU for as long as the app ran.
+            (colorMipViews + resolveColorMipViews + listOf(depthMipViews, resolveDepthMipViews)).forEach { mips ->
+                mips.forEach { layers -> layers.forEach { it.close() } }
+            }
             colorImages.forEach { it.release() }
             depthImage?.release()
             resolveColorImages.forEach { it.release() }

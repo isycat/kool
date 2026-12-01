@@ -329,8 +329,9 @@ internal class WgpuTextureLoader(val backend: GPUBackend) {
                             loadOp = GPULoadOp.Load,
                         ))
                     )
+                    val layout = pipeline.getBindGroupLayout(0u)
                     val bindGroup = device.createBindGroup(
-                        layout = pipeline.getBindGroupLayout(0u),
+                        layout = layout,
                         entries = listOf(
                             BindGroupEntry(
                                 binding = 0u,
@@ -346,8 +347,14 @@ internal class WgpuTextureLoader(val backend: GPUBackend) {
                     passEncoder.setBindGroup(0u, bindGroup)
                     passEncoder.draw(4u)
                     passEncoder.end()
+                    // What the pass recorded holds what it needs: each is let go here, or every level of every
+                    // texture made left its views, bind group and layout behind, and the texture with them.
+                    bindGroup.close()
+                    layout.close()
+                    srcView.close()
                     srcView = dstView
                 }
+                srcView.close()
             }
         }
     }
@@ -419,8 +426,9 @@ internal class WgpuTextureLoader(val backend: GPUBackend) {
                     depthClearValue = 1f
                 )
             )
+            val layout = pipeline.getBindGroupLayout(0u)
             val bindGroup = device.createBindGroup(
-                layout = pipeline.getBindGroupLayout(0u),
+                layout = layout,
                 entries = listOf(
                     BindGroupEntry(
                         binding = 0u,
@@ -432,6 +440,11 @@ internal class WgpuTextureLoader(val backend: GPUBackend) {
             passEncoder.setBindGroup(0u, bindGroup)
             passEncoder.draw(4u)
             passEncoder.end()
+            // Let go once recorded, as each copy made them anew: left, every copy kept both textures on the GPU.
+            bindGroup.close()
+            layout.close()
+            srcView.close()
+            dstView.close()
         }
     }
 }

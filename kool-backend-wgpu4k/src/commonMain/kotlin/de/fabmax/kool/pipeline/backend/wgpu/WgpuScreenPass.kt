@@ -102,17 +102,20 @@ class WgpuScreenPass(backend: RenderBackendWgpu4k, numSamples: Int) :
 
         if (numSamples > 1 && colorDstWgpu != null) {
             // run an empty render pass, which resolves the multi-sampled color texture into the target capture texture
+            val resolveView = colorDstWgpu.gpuTexture.createView()
             val passEncoder = encoder.beginRenderPass(
                 colorAttachments = listOf(
                     RenderPassColorAttachment(
                         view = colorTextureView!!,
                         loadOp = GPULoadOp.Load,
                         storeOp = GPUStoreOp.Store,
-                        resolveTarget = colorDstWgpu.gpuTexture.createView(),
+                        resolveTarget = resolveView,
                     )
                 ),
             )
             passEncoder.end()
+            // The pass recorded holds what it resolves into: the view is let go here, or each copy left one behind.
+            resolveView.close()
 
         } else {
             colorDstWgpu?.let { copyDst ->
@@ -165,8 +168,7 @@ class WgpuScreenPass(backend: RenderBackendWgpu4k, numSamples: Int) :
     }
 
     private fun updateRenderTextures(width: UInt, height: UInt) {
-        colorTexture?.close()
-        depthAttachment?.close()
+        letGoOfRenderTextures()
 
         if (numSamples > 1) {
             val colorDescriptor = TextureDescriptor(
@@ -194,5 +196,18 @@ class WgpuScreenPass(backend: RenderBackendWgpu4k, numSamples: Int) :
         }
     }
 
-    override fun doRelease() { }
+    // The views with their textures: a view holds its texture, and wgpu frees a texture's memory only once nothing
+    // holds it, so every size the window was ever drawn at stayed on the GPU while its views were left open.
+    private fun letGoOfRenderTextures() {
+        colorTextureView?.close()
+        depthAttachmentView?.close()
+        colorTexture?.close()
+        depthAttachment?.close()
+        colorTextureView = null
+        depthAttachmentView = null
+        colorTexture = null
+        depthAttachment = null
+    }
+
+    override fun doRelease() = letGoOfRenderTextures()
 }
