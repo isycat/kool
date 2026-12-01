@@ -23,6 +23,7 @@ import de.fabmax.kool.platform.headless.HeadlessWindow
 import de.fabmax.kool.platform.headless.HeadlessWindowSubsystem
 import de.fabmax.kool.platform.swing.SwingWindowSubsystem
 import de.fabmax.kool.util.logD
+import de.fabmax.kool.util.logI
 import ffi.LibraryLoader
 import ffi.NativeAddress
 import io.ygdrasil.webgpu.GPUAdapter
@@ -102,12 +103,24 @@ private suspend fun canvasBackend(ctx: KoolContext, wgpu: WGPU, swing: SwingWind
     var adapter: io.ygdrasil.webgpu.Adapter? = null
     val target = FollowingTarget(window, { Pointer.nativeValue(Native.getComponentPointer(canvas)) }, ::clientSizeOf) { hwnd ->
         val surface = wgpu.getSurfaceFromWindows(hinstance, hwnd.toNativeAddress()) ?: error("fail to get surface of the canvas")
-        val compatible = adapter ?: runBlocking { wgpu.requestAdapter(surface) }.also { adapter = it } ?: error("fail to get adapter")
+        logI("wgpu") { "surface made on the canvas" }
+        val compatible = adapter ?: aheadFor(surface) ?: runBlocking { wgpu.requestAdapter(surface) }.also { adapter = it }
+            ?: error("fail to get adapter")
+        adapter = compatible
         // Get supported format and opacity on surface
         surface.computeSurfaceCapabilities(compatible)
         surface to surface.presentModes(compatible)
     }
     return DesktopRenderBackendWgpu4kWebGpu(ctx, WgpuSurface(target), KoolSystem.configJvm.numSamples) { checkNotNull(adapter) }
+}
+
+/** The adapter found ahead ([WgpuAhead]), where [surface] can present with it; let go where it cannot. */
+private fun aheadFor(surface: NativeSurface): io.ygdrasil.webgpu.Adapter? {
+    val ahead = WgpuAhead.takeAdapter() ?: return null
+    // An adapter the surface cannot present with has no ways of presenting on it.
+    if (surface.presentModes(ahead).isNotEmpty()) return ahead.also { logI("wgpu") { "adapter found ahead taken" } }
+    ahead.close()
+    return null
 }
 
 /**
