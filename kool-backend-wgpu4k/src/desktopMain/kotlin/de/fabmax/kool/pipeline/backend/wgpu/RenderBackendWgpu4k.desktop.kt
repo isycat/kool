@@ -27,6 +27,9 @@ import de.fabmax.kool.util.logI
 import ffi.LibraryLoader
 import ffi.NativeAddress
 import io.ygdrasil.webgpu.GPUAdapter
+import io.ygdrasil.webgpu.GPUDevice
+import io.ygdrasil.webgpu.GPUError
+import io.ygdrasil.webgpu.GPUFeatureName
 import io.ygdrasil.webgpu.NativeSurface
 import io.ygdrasil.webgpu.WGPU
 import io.ygdrasil.webgpu.WGPUInstanceBackend
@@ -164,6 +167,9 @@ internal class DesktopRenderBackendWgpu4kWebGpu(
         get() = surface.target.window
 
     override val isAsyncRendering: Boolean = KoolSystem.configJvm.asyncSceneUpdate
+
+    override fun deviceAhead(adapter: GPUAdapter, features: List<GPUFeatureName>, refused: (GPUError) -> Unit): GPUDevice? =
+        WgpuAhead.takeDevice(adapter, features, refused)
 
     override fun renderFrame(frameData: FrameData, ctx: KoolContext) {
         runBlocking { renderFrameSuspending(frameData, ctx) }

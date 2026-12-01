@@ -88,6 +88,12 @@ abstract class RenderBackendWgpu4k(
     override lateinit var device: GPUDevice
         protected set
 
+    /**
+     * A device made ahead on [adapter] with [features], its refusals told to [refused] from now; null where none was,
+     * and the device is asked for then.
+     */
+    protected open fun deviceAhead(adapter: GPUAdapter, features: List<GPUFeatureName>, refused: (GPUError) -> Unit): GPUDevice? = null
+
     val canvasFormat: GPUTextureFormat
         get() = surface.format
 
@@ -136,8 +142,7 @@ abstract class RenderBackendWgpu4k(
         }
 
         val deviceDesc = DeviceDescriptor(requiredFeatures, onUncapturedError = ::refused)
-        device = adapter.requestDevice(deviceDesc)
-            .getOrThrow()
+        device = deviceAhead(adapter, requiredFeatures, ::refused) ?: adapter.requestDevice(deviceDesc).getOrThrow()
 
         features = BackendFeatures(
             computeShaders = true,
