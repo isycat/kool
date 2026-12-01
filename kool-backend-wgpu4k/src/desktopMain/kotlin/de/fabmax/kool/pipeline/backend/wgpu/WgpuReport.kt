@@ -53,7 +53,7 @@ object WgpuReport {
 
     /**
      * The GPU memory wgpu itself holds now, by memory type: each type wgpu allocated in, with its Vulkan property flags,
-     * the bytes and allocations held; and how many command encoders it made, each with its own pool of the driver's
+     * the bytes and allocations held and the bytes its buffers and textures take of them; and how many command encoders it made, each with its own pool of the driver's
      * memory for commands. Null where the library can't say (no Vulkan backend, or a library without the count).
      */
     fun memory(): GpuMemory? {
@@ -70,22 +70,27 @@ object WgpuReport {
                     numbers.getAtIndex(ValueLayout.JAVA_LONG, at.toLong()).toInt(),
                     numbers.getAtIndex(ValueLayout.JAVA_LONG, at + 1L),
                     numbers.getAtIndex(ValueLayout.JAVA_LONG, at + 2L),
+                    numbers.getAtIndex(ValueLayout.JAVA_LONG, at + 3L),
                 )
             }.filter { it.allocations > 0 }
             return GpuMemory(types, numbers.getAtIndex(ValueLayout.JAVA_LONG, MEMORY_NUMBERS - 1L))
         }
     }
 
-    // Vulkan's most memory types, and each one's numbers: its flags, bytes and allocations; the encoders after them all.
+    // Vulkan's most memory types, and each one's numbers: its flags, bytes, allocations and bytes used; the encoders
+    // after them all.
     private const val MEMORY_TYPES = 32
-    private const val TYPE_NUMBERS = 3
+    private const val TYPE_NUMBERS = 4
     private const val MEMORY_NUMBERS = MEMORY_TYPES * TYPE_NUMBERS + 1
 }
 
 /** What wgpu holds of GPU memory ([WgpuReport.memory]): by memory type, and the command encoders it made. */
 class GpuMemory(val types: List<Type>, val encoders: Long) {
-    /** A memory type's [index], its Vulkan property [flags], and the [bytes] and [allocations] wgpu holds in it. */
-    class Type(val index: Int, val flags: Int, val bytes: Long, val allocations: Long) {
+    /**
+     * A memory type's [index], its Vulkan property [flags], the [bytes] and [allocations] wgpu holds in it, and the
+     * bytes of them its buffers and textures take ([used]): the rest is what wgpu's allocator holds beyond them.
+     */
+    class Type(val index: Int, val flags: Int, val bytes: Long, val allocations: Long, val used: Long) {
         /** Whether the CPU can reach it: memory in the process's own address space, as the driver maps it. */
         val hostVisible: Boolean get() = flags and HOST_VISIBLE != 0
 

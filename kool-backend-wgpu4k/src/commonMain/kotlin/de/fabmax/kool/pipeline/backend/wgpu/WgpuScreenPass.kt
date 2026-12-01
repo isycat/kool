@@ -18,10 +18,10 @@ class WgpuScreenPass(backend: RenderBackendWgpu4k, numSamples: Int) :
     override val colorTargetFormats: List<GPUTextureFormat>
         get() = listOf(backend.canvasFormat)
 
-    private var colorTexture: GPUTexture? = null
+    private var colorTexture: WgpuTextureResource? = null
     private var colorTextureView: GPUTextureView? = null
 
-    private var depthAttachment: GPUTexture? = null
+    private var depthAttachment: WgpuTextureResource? = null
     private var depthAttachmentView: GPUTextureView? = null
 
     /** The size the depth and multi-sampled attachments were made for: always the acquired surface texture's. */
@@ -57,7 +57,7 @@ class WgpuScreenPass(backend: RenderBackendWgpu4k, numSamples: Int) :
         val depthDst = if (frameCopy.isCopyDepth) frameCopy.depthCopy2d else null
 
         // With one sample per pixel the pass renders straight into the surface's texture.
-        val colorSrc = colorTexture ?: surface.getCurrentTexture()
+        val colorSrc = colorTexture?.gpuTexture ?: surface.getCurrentTexture()
         val width = colorSrc.width
         val height = colorSrc.height
 
@@ -123,7 +123,7 @@ class WgpuScreenPass(backend: RenderBackendWgpu4k, numSamples: Int) :
             }
         }
         depthDstWgpu?.let { copyDst ->
-            backend.textureLoader.resolveMultiSampledDepthTexture(depthAttachment!!, copyDst.gpuTexture, encoder)
+            backend.textureLoader.resolveMultiSampledDepthTexture(depthAttachment!!.gpuTexture, copyDst.gpuTexture, encoder)
         }
     }
 
@@ -177,8 +177,9 @@ class WgpuScreenPass(backend: RenderBackendWgpu4k, numSamples: Int) :
                 usage = setOf(GPUTextureUsage.RenderAttachment, GPUTextureUsage.TextureBinding),
                 sampleCount = numSamples.toUInt()
             )
-            colorTexture = device.createTexture(colorDescriptor).also {
-                colorTextureView = it.createView()
+            // Made as kool's own, so they count in what it holds.
+            colorTexture = backend.createTexture(colorDescriptor).also {
+                colorTextureView = it.gpuTexture.createView()
             }
         } else {
             colorTexture = null
@@ -191,8 +192,8 @@ class WgpuScreenPass(backend: RenderBackendWgpu4k, numSamples: Int) :
             usage = setOf(GPUTextureUsage.RenderAttachment, GPUTextureUsage.TextureBinding),
             sampleCount = numSamples.toUInt()
         )
-        depthAttachment = device.createTexture(depthDescriptor).also {
-            depthAttachmentView = it.createView()
+        depthAttachment = backend.createTexture(depthDescriptor).also {
+            depthAttachmentView = it.gpuTexture.createView()
         }
     }
 
@@ -201,8 +202,8 @@ class WgpuScreenPass(backend: RenderBackendWgpu4k, numSamples: Int) :
     private fun letGoOfRenderTextures() {
         colorTextureView?.close()
         depthAttachmentView?.close()
-        colorTexture?.close()
-        depthAttachment?.close()
+        colorTexture?.release()
+        depthAttachment?.release()
         colorTextureView = null
         depthAttachmentView = null
         colorTexture = null
