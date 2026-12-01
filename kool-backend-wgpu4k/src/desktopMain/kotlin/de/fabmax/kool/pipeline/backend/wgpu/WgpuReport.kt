@@ -53,16 +53,27 @@ object WgpuReport {
 
     /**
      * The GPU memory wgpu itself holds now, by memory type: each type wgpu allocated in, with its Vulkan property flags,
-     * the bytes and allocations held and the bytes its buffers and textures take of them; and how many command encoders it made, each with its own pool of the driver's
-     * memory for commands. Null where the library can't say (no Vulkan backend, or a library without the count).
+     * the bytes and allocations held and the bytes its buffers and textures take of them; and how many command
+     * encoders it made, each with its own pool of the driver's memory for commands. Null where the library can't say,
+     * and [memoryUntold] says why.
      */
-    fun memory(): GpuMemory? {
-        val call = memoryHeld ?: return null
+    fun memory(): GpuMemory? = read().first
+
+    /** Why [memory] is null: no Vulkan backend, a library without the count, or one older than this kool. */
+    fun memoryUntold(): String? = read().second
+
+    private fun read(): Pair<GpuMemory?, String?> {
+        val call = memoryHeld ?: return null to "the wgpu library has no wgpuDittoMemoryHeld"
         Arena.ofConfined().use { arena ->
             val size = ValueLayout.JAVA_LONG.byteSize()
-            val numbers = arena.allocate(MEMORY_NUMBERS * size)
-            val written = (call.invokeWithArguments(numbers, MEMORY_NUMBERS.toLong()) as Long).toInt()
-            if (written < MEMORY_NUMBERS) return null
+            // Room for more than it is read for, so a library that writes another number of them says so.
+            val numbers = arena.allocate(2L * MEMORY_NUMBERS * size)
+            val written = (call.invokeWithArguments(numbers, 2L * MEMORY_NUMBERS) as Long).toInt()
+            if (written == 0) return null to "wgpu has no Vulkan backend here"
+            if (written != MEMORY_NUMBERS) {
+                return null to "the wgpu library wrote $written numbers where kool reads $MEMORY_NUMBERS: it was built " +
+                    "from other patches than this kool's (tools/wgpu, tools/wgpu-native)"
+            }
             val types = (0 until MEMORY_TYPES).map { type ->
                 val at = type * TYPE_NUMBERS
                 GpuMemory.Type(
@@ -73,7 +84,7 @@ object WgpuReport {
                     numbers.getAtIndex(ValueLayout.JAVA_LONG, at + 3L),
                 )
             }.filter { it.allocations > 0 }
-            return GpuMemory(types, numbers.getAtIndex(ValueLayout.JAVA_LONG, MEMORY_NUMBERS - 1L))
+            return GpuMemory(types, numbers.getAtIndex(ValueLayout.JAVA_LONG, MEMORY_NUMBERS - 1L)) to null
         }
     }
 
