@@ -28,10 +28,21 @@ class WgpuPipelineManager(val backend: RenderBackendWgpu4k) {
     var shaderModulesMade = 0
         private set
 
+    /** How long making them took in all, in nanoseconds: what the GPU's compiling costs the frames' thread. */
+    var pipelineNanos = 0L
+        private set
+    var shaderModuleNanos = 0L
+        private set
+
+    private inline fun <T> timed(add: (Long) -> Unit, make: () -> T): T {
+        val from = kotlin.time.TimeSource.Monotonic.markNow()
+        return make().also { add(from.elapsedNow().inWholeNanoseconds) }
+    }
+
     internal fun sharedRenderPipeline(key: Any, make: () -> GPURenderPipeline): GPURenderPipeline =
         renderPipelines.getOrPut(key) {
             pipelinesMade++
-            SharedPipeline(make())
+            SharedPipeline(timed({ pipelineNanos += it }, make))
         }.also { it.users++ }.pipeline
 
     internal fun releaseRenderPipeline(key: Any) {
@@ -41,7 +52,7 @@ class WgpuPipelineManager(val backend: RenderBackendWgpu4k) {
     internal fun sharedComputePipeline(key: String, make: () -> GPUComputePipeline): GPUComputePipeline =
         computePipelines.getOrPut(key) {
             pipelinesMade++
-            SharedPipeline(make())
+            SharedPipeline(timed({ pipelineNanos += it }, make))
         }.also { it.users++ }.pipeline
 
     private fun releaseComputePipeline(key: String) {
@@ -87,7 +98,7 @@ class WgpuPipelineManager(val backend: RenderBackendWgpu4k) {
                 label = "${pipeline.name} vertex shader",
                 code = shaderCode.vertexSrc
             )
-            val module = backend.device.createShaderModule(desc)
+            val module = timed({ shaderModuleNanos += it }) { backend.device.createShaderModule(desc) }
             module.checkErrors("vertex-shader", shaderCode.vertexSrc, pipeline)
             UsedShaderModule(module)
         }
@@ -103,7 +114,7 @@ class WgpuPipelineManager(val backend: RenderBackendWgpu4k) {
                 label = "${pipeline.name} fragment shader",
                 code = shaderCode.fragmentSrc
             )
-            val module = backend.device.createShaderModule(desc)
+            val module = timed({ shaderModuleNanos += it }) { backend.device.createShaderModule(desc) }
             module.checkErrors("fragment-shader", shaderCode.fragmentSrc, pipeline)
             UsedShaderModule(module)
         }
@@ -119,7 +130,7 @@ class WgpuPipelineManager(val backend: RenderBackendWgpu4k) {
                 label = "${pipeline.name} compute shader",
                 code = shaderCode.computeSrc
             )
-            val module = backend.device.createShaderModule(desc)
+            val module = timed({ shaderModuleNanos += it }) { backend.device.createShaderModule(desc) }
             module.checkErrors("compute-shader", shaderCode.computeSrc, pipeline)
             UsedShaderModule(module)
         }
