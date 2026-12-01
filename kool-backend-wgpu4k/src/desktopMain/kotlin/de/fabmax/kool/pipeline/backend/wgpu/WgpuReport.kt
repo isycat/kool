@@ -62,6 +62,12 @@ object WgpuReport {
     /** Why [memory] is null: no Vulkan backend, a library without the count, or one older than this kool. */
     fun memoryUntold(): String? = read().second
 
+    /**
+     * How the wgpu library differs from the one this kool reads, or null where it is that one: one without the count,
+     * or one writing another number of them, was built from other patches than kool's.
+     */
+    fun libraryDiffers(): String? = read().second?.takeUnless { it == NO_VULKAN }
+
     private fun read(): Pair<GpuMemory?, String?> {
         val call = memoryHeld ?: return null to "the wgpu library has no wgpuDittoMemoryHeld"
         Arena.ofConfined().use { arena ->
@@ -69,7 +75,7 @@ object WgpuReport {
             // Room for more than it is read for, so a library that writes another number of them says so.
             val numbers = arena.allocate(2L * MEMORY_NUMBERS * size)
             val written = (call.invokeWithArguments(numbers, 2L * MEMORY_NUMBERS) as Long).toInt()
-            if (written == 0) return null to "wgpu has no Vulkan backend here"
+            if (written == 0) return null to NO_VULKAN
             if (written != MEMORY_NUMBERS) {
                 return null to "the wgpu library wrote $written numbers where kool reads $MEMORY_NUMBERS: it was built " +
                     "from other patches than this kool's (tools/wgpu, tools/wgpu-native)"
@@ -91,6 +97,7 @@ object WgpuReport {
     // Vulkan's most memory types, and each one's numbers: its flags, bytes, allocations and bytes used; the encoders
     // after them all.
     private const val MEMORY_TYPES = 32
+    private const val NO_VULKAN = "wgpu has no Vulkan backend here"
     private const val TYPE_NUMBERS = 4
     private const val MEMORY_NUMBERS = MEMORY_TYPES * TYPE_NUMBERS + 1
 }
