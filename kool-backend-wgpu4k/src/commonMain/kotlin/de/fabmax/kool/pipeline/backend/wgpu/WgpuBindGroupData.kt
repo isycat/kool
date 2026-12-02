@@ -78,17 +78,7 @@ class WgpuBindGroupData(
 
         for (i in storageBufferBindings.indices) {
             val storage = storageBufferBindings[i]
-            storage.binding.storageBuffer?.uploadData?.let { upload ->
-                storage.binding.storageBuffer?.uploadData = null
-                backend.counted(storage.gpuBuffer.size)
-                upload.asArrayBuffer { arrayBuffer ->
-                    device.queue.writeBuffer(
-                        buffer = storage.gpuBuffer.buffer,
-                        bufferOffset = 0uL,
-                        data = arrayBuffer
-                    )
-                }
-            }
+            storage.binding.storageBuffer?.let { backend.uploadPending(it, storage.gpuBuffer) }
         }
         passEncoderState.setBindGroup(group, this)
     }
@@ -144,24 +134,11 @@ class WgpuBindGroupData(
     private fun BindGroupData.StorageBufferBindingData.makeEntry(pass: GpuPass): GPUBindGroupEntry {
         val location = locations[layout]
         val storage = checkNotNull(storageBuffer) { "Cannot create storage buffer binding from null buffer" }
-        var gpuBuffer = storage.gpuBuffer as GpuBufferWgpu?
-        if (gpuBuffer == null) {
-            gpuBuffer = backend.createBuffer(
-                BufferDescriptor(
-                    label = "bindGroup[${data.layout.scope}]-storage-${name}",
-                    size = (storage.size * storage.type.byteSize).toULong(),
-                    usage = buildSet {
-                        add(GPUBufferUsage.Storage)
-                        add(GPUBufferUsage.CopySrc)
-                        add(GPUBufferUsage.CopyDst)
-                        // Written by a compute shader and read by a draw as its arguments.
-                        if (storage.usage.isIndirect) add(GPUBufferUsage.Indirect)
-                    }
-                ),
-                "scene: ${pass.parentScene?.name}, render-pass: ${pass.name}"
-            )
-            storage.gpuBuffer = gpuBuffer
-        }
+        val gpuBuffer = backend.gpuBufferOf(
+            storage,
+            "bindGroup[${data.layout.scope}]-storage-${name}",
+            "scene: ${pass.parentScene?.name}, render-pass: ${pass.name}",
+        )
         storageBufferBindings += StorageBufferBinding(this, gpuBuffer)
         return BindGroupEntry(location.binding.toUInt(), BufferBinding(gpuBuffer.buffer))
     }

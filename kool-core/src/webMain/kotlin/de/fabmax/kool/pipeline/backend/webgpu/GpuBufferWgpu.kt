@@ -6,7 +6,7 @@ import de.fabmax.kool.toJsNumber
 import de.fabmax.kool.util.*
 import kotlin.js.toJsNumber
 
-class GpuBufferWgpu(val buffer: GPUBuffer, size: Long, info: String?) :
+class GpuBufferWgpu(val buffer: GPUBuffer, val size: Long, info: String?) :
     BaseReleasable(), GpuBufferImpl
 {
 

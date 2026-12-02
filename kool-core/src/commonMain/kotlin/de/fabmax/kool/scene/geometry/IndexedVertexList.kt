@@ -5,6 +5,7 @@ import de.fabmax.kool.math.Vec2f
 import de.fabmax.kool.math.Vec3f
 import de.fabmax.kool.math.triArea
 import de.fabmax.kool.pipeline.Attribute
+import de.fabmax.kool.pipeline.GpuBuffer
 import de.fabmax.kool.pipeline.GpuType
 import de.fabmax.kool.pipeline.asAttribute
 import de.fabmax.kool.pipeline.backend.GpuGeometry
@@ -109,6 +110,30 @@ class IndexedVertexList<Layout: Struct>(
     }
 
     private fun checkHeld() = check(goneCounts == null) { "The vertices were let go once the GPU held them" }
+
+    /**
+     * The buffers on the GPU the list is drawn from, where the application fills them itself (each from its upload data,
+     * or by a compute shader): null where the list uploads its own vertices and indices.
+     */
+    var gpuSource: GpuSource? = null
+        private set
+
+    /** A list's vertices and indices on the GPU, each in a buffer made with vertex or index usage. */
+    class GpuSource(val vertices: GpuBuffer, val indices: GpuBuffer)
+
+    /**
+     * Has the list drawn from [source], which holds [vertices] vertices and [indices] indices: it holds none of its own
+     * from then on, and may not change after.
+     */
+    fun drawFrom(source: GpuSource, vertices: Int, indices: Int) {
+        check(gpuSource == null && gpuGeometry == null) { "The list is drawn from its own buffers already" }
+        require(source.vertices.usage.isVertex && source.indices.usage.isIndex) { "The buffers need vertex and index usage" }
+        goneCounts = Counts(vertices, indices)
+        vertexData = StructBuffer(layout, capacity = 1)
+        this.indices = Uint32Buffer(1, true)
+        gpuSource = source
+        incrementModCount()
+    }
     val numPrimitives: Int get() = primitiveType.getNumberOfPrimitives(numIndices)
     val lastIndex get() = numVertices - 1
 

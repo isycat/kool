@@ -64,23 +64,7 @@ class WgpuBindGroupData(
 
         for (i in storageBufferBindings.indices) {
             val storage = storageBufferBindings[i]
-            storage.binding.storageBuffer?.uploadData?.let { upload ->
-                storage.binding.storageBuffer?.uploadData = null
-                storage.binding.storageBuffer?.let { backend.work.counted(it.size.toLong() * it.type.byteSize) }
-                val hostBuffer = when (upload) {
-                    is Uint8BufferImpl -> upload.buffer
-                    is Uint16BufferImpl -> upload.buffer
-                    is Int32BufferImpl -> upload.buffer
-                    is Float32BufferImpl -> upload.buffer
-                    is MixedBufferImpl -> upload.buffer
-                    else -> error("unexpected buffer type: ${upload::class.simpleName}")
-                }
-                device.queue.writeBuffer(
-                    buffer = storage.gpuBuffer.buffer,
-                    bufferOffset = 0.toJsNumber(),
-                    data = hostBuffer
-                )
-            }
+            storage.binding.storageBuffer?.let { backend.uploadPending(it, storage.gpuBuffer) }
         }
         passEncoderState.setBindGroup(group, this)
     }
@@ -135,20 +119,11 @@ class WgpuBindGroupData(
     private fun BindGroupData.StorageBufferBindingData.makeEntry(pass: GpuPass): GPUBindGroupEntry {
         val location = locations[layout]
         val storage = checkNotNull(storageBuffer) { "Cannot create storage buffer binding from null buffer" }
-        var gpuBuffer = storage.gpuBuffer as GpuBufferWgpu?
-        if (gpuBuffer == null) {
-            gpuBuffer = backend.createBuffer(
-                GPUBufferDescriptor(
-                    label = "bindGroup[${data.layout.scope}]-storage-${name}",
-                    size = (storage.size * storage.type.byteSize).toJsNumber(),
-                    // Written by a compute shader and read by a draw as its arguments, where its usage says.
-                    usage = GPUBufferUsage.STORAGE or GPUBufferUsage.COPY_SRC or GPUBufferUsage.COPY_DST or
-                        (if (storage.usage.isIndirect) GPUBufferUsage.INDIRECT else 0)
-                ),
-                "scene: ${pass.parentScene?.name}, render-pass: ${pass.name}"
-            )
-            storage.gpuBuffer = gpuBuffer
-        }
+        val gpuBuffer = backend.gpuBufferOf(
+            storage,
+            "bindGroup[${data.layout.scope}]-storage-${name}",
+            "scene: ${pass.parentScene?.name}, render-pass: ${pass.name}",
+        )
         storageBufferBindings += StorageBufferBinding(this, gpuBuffer)
         return GPUBindGroupEntry(location.binding, GPUBufferBinding(gpuBuffer.buffer))
     }

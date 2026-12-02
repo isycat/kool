@@ -23,6 +23,7 @@ class GpuGeometryGl(
     private val name = creationInfo.bufferName
 
     init {
+        check(geometry.gpuSource == null) { "The OpenGL backend draws no list from buffers the application fills" }
         val namePrefix = creationInfo.bufferName
         indexBuffer = GpuBufferGl(gl.ELEMENT_ARRAY_BUFFER, backend, creationInfo.copy(bufferName = "$namePrefix.${geometry.name}.indices"))
 

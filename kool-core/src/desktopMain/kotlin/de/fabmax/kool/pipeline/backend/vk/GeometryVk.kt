@@ -20,6 +20,7 @@ class GeometryVk(val mesh: Mesh<*>, val vertexData: IndexedVertexList<*>, val ba
     private var updateModCount = -1
 
     init {
+        check(vertexData.gpuSource == null) { "The Vulkan backend draws no list from buffers the application fills" }
         val indexBufInfo = MemoryInfo(
             size = 4L * vertexData.numIndices,
             usage = VK_BUFFER_USAGE_INDEX_BUFFER_BIT or VK_BUFFER_USAGE_TRANSFER_DST_BIT,
