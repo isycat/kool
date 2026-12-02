@@ -3,6 +3,7 @@ package de.fabmax.kool.modules.compose
 import androidx.compose.runtime.BroadcastFrameClock
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import de.fabmax.kool.KoolSystem
 import de.fabmax.kool.modules.compose.composables.rendering.TextStyle
 import de.fabmax.kool.modules.ui2.*
 import de.fabmax.kool.util.Time
@@ -27,6 +28,7 @@ class UiSurfaceComposition(
     private val contentCompat = SurfaceContentCompat()
 
     init {
+        KoolSystem.requireContext().handleComposeSnapshots()
         surface.content = {
             contentCompat.content(this)
         }

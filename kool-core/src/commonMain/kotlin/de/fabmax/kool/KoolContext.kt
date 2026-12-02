@@ -1,5 +1,6 @@
 package de.fabmax.kool
 
+import androidx.compose.runtime.snapshots.ObserverHandle
 import androidx.compose.runtime.snapshots.Snapshot
 import de.fabmax.kool.input.Input
 import de.fabmax.kool.pipeline.ComputePass
@@ -28,8 +29,18 @@ abstract class KoolContext {
     private var prevFrameTime = Time.precisionTime
 
     private val applyScheduled = atomic(false)
-    private val snapshotHandle = Snapshot.registerGlobalWriteObserver {
-        applyScheduled.compareAndSet(expect = false, update = true)
+    private var snapshotHandle: ObserverHandle? = null
+
+    /**
+     * Has the render loop send Compose's global snapshot changes on, as kool's own Compose UI needs: asked for by the
+     * first composition of it. Never asked for where kool only renders inside another Compose app, which sends them on
+     * its own thread: sent from the render thread too, they reach that app's layout off its thread.
+     */
+    fun handleComposeSnapshots() {
+        if (snapshotHandle != null) return
+        snapshotHandle = Snapshot.registerGlobalWriteObserver {
+            applyScheduled.compareAndSet(expect = false, update = true)
+        }
     }
 
     val onRender = BufferedList<(KoolContext) -> Unit>()
@@ -48,7 +59,7 @@ abstract class KoolContext {
     }
 
     init {
-        onShutdown += { snapshotHandle.dispose() }
+        onShutdown += { snapshotHandle?.dispose() }
     }
 
     abstract fun openUrl(url: String, sameWindow: Boolean = true)
