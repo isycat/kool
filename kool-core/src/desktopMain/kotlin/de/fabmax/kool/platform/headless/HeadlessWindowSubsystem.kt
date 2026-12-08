@@ -58,6 +58,12 @@ class HeadlessWindowSubsystem(
      * time-based animations deterministic, which is useful for tests.
      */
     val fixedTimeStep: Duration? = null,
+
+    /**
+     * Whether frames are drawn into pictures shared with another graphics API on the same GPU ([sharedFrames]) rather
+     * than read back for [onFrame] listeners: an editor's interface shows them. Where the backend can share them.
+     */
+    val sharesFrames: Boolean = false,
 ) : WindowSubsystem {
 
     private var _window: HeadlessWindow? = null
@@ -67,6 +73,9 @@ class HeadlessWindowSubsystem(
 
     private val closeRequested = AtomicBoolean(false)
     override val isCloseRequested: Boolean get() = closeRequested.get()
+
+    /** The pictures frames are drawn into, once the backend made them ([sharesFrames]); for the interface showing them. */
+    @Volatile var sharedFrames: SharedFrames? = null
 
     private val frameListeners = CopyOnWriteArrayList<(HeadlessFrame) -> Unit>()
     private val pendingCaptures = ConcurrentLinkedQueue<CompletableDeferred<BufferedImageData2d>>()

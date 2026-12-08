@@ -46,9 +46,11 @@ import java.lang.foreign.MemorySegment
 internal actual fun isRenderBackendWgpu4kSupported(): Boolean = true
 
 internal actual suspend fun createRenderBackendWgpu4k(ctx: KoolContext): RenderBackendWgpu4k {
-    val wgpu = WgpuAhead.take() ?: run {
+    // Pictures are shared on Vulkan alone: an instance of its own, whatever was found ahead.
+    val sharing = (KoolSystem.configJvm.windowSubsystem as? HeadlessWindowSubsystem)?.sharesFrames == true
+    val wgpu = (if (sharing) null else WgpuAhead.take()) ?: run {
         LibraryLoader.load()
-        createInstance(backendFromEnv()) ?: error("fail to wgpu instance")
+        createInstance(if (sharing) WGPUInstanceBackend.Vulkan else backendFromEnv()) ?: error("fail to wgpu instance")
     }
     WgpuReport.instance = wgpu.handler.handler.handler
     return when (val subsystem = KoolSystem.configJvm.windowSubsystem) {
@@ -137,11 +139,18 @@ private fun clientSizeOf(hwnd: Long): Vec2i? {
     }
 }
 
-/** Renders without a window: into an offscreen texture, read back for the headless subsystem's listeners. */
+/**
+ * Renders without a window: into an offscreen texture, read back for the headless subsystem's listeners, or into
+ * pictures shared with the interface that shows them ([HeadlessWindowSubsystem.sharesFrames]).
+ */
 private fun headlessBackend(ctx: KoolContext, wgpu: WGPU, subsystem: HeadlessWindowSubsystem): RenderBackendWgpu4k {
     val window = subsystem.createWindow(ClientApi.UNMANAGED, null, ctx as Lwjgl3Context) as HeadlessWindow
     lateinit var backend: RenderBackendWgpu4k
-    val target = HeadlessTarget(window, { backend.device }, { backend.waitingMaps++ })
+    val target = if (subsystem.sharesFrames) {
+        SharedTarget(window) { backend.device }.also { subsystem.sharedFrames = it }
+    } else {
+        HeadlessTarget(window, { backend.device }, { backend.waitingMaps++ })
+    }
     backend = DesktopRenderBackendWgpu4kWebGpu(ctx, WgpuSurface(target), KoolSystem.configJvm.numSamples) {
         // No surface to be compatible with: any adapter that can render will do.
         wgpu.requestAdapter(NativeSurface(WGPUSurface(NativeAddress(MemorySegment.NULL)))) ?: error("no WebGPU adapter on this machine")
