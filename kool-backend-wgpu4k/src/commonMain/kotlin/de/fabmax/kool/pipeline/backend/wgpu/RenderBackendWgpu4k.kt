@@ -259,6 +259,9 @@ abstract class RenderBackendWgpu4k(
         // Before anything is encoded: the screen pass sizes its own attachments from the texture it is given.
         if (!acquireSurfaceTexture()) {
             framesSkipped++
+            // What was asked to be read back is read back all the same, as it stands: a surface giving no texture
+            // frame after frame, as a hidden or minimised window's, never keeps a caller waiting on it.
+            readBackAlone()
             return
         }
         try {
@@ -289,6 +292,8 @@ abstract class RenderBackendWgpu4k(
             if (!isLastFramePresented) {
                 passEncoderState.abandonFrame()
                 surface.discard()
+                // Readbacks copied in the frame that failed are told so, never copied again over the buffers they had.
+                if (gpuReadbacks.any { it.mapBuffer != null }) failReadbacks(IllegalStateException("The frame reading it back failed"))
             }
         }
     }
@@ -381,6 +386,25 @@ abstract class RenderBackendWgpu4k(
         gpuReadbacks += ReadbackTexture(texture, deferred)
     }
 
+    /** Copies and maps what was asked to be read back with commands of their own, in a frame that draws nothing. */
+    private suspend fun readBackAlone() {
+        if (gpuReadbacks.isEmpty()) return
+        val encoder = device.createCommandEncoder()
+        try {
+            copyReadbacks(encoder)
+            val commands = encoder.finish()
+            device.queue.submit(listOf(commands))
+            commands.close()
+            mapReadbacks()
+        } catch (failed: Exception) {
+            // Told to each caller, and tried no more: a readback that failed once is not copied again every frame.
+            failReadbacks(failed)
+            throw failed
+        } finally {
+            encoder.close()
+        }
+    }
+
     private fun copyReadbacks(encoder: GPUCommandEncoder) {
         gpuReadbacks.filterIsInstance<ReadbackStorageBuffer>().forEach { readback ->
             val gpuBuf = readback.storage.gpuBuffer as GpuBufferWgpu?
@@ -434,18 +458,21 @@ abstract class RenderBackendWgpu4k(
             val mapBuffer = readback.mapBuffer!!
             waitingMaps++
             mapBuffer.mapAsync(setOf(GPUMapMode.Read)).onSuccess {
+                readMapped(mapBuffer, readback.deferred) {
                 mapBuffer.getMappedRange()
                     .writeInto(readback.resultBuffer)
                 mapBuffer.unmap()
                 mapBuffer.close()
                 readback.deferred.complete(Unit)
-            }
+                }
+            }.onFailure { failed -> mapFailed(mapBuffer, readback.deferred, failed) }
         }
 
         gpuReadbacks.filterIsInstance<ReadbackTexture>().filter { it.mapBuffer != null }.forEach { readback ->
             val mapBuffer = readback.mapBuffer!!
             waitingMaps++
             mapBuffer.mapAsync(setOf(GPUMapMode.Read)).onSuccess {
+                readMapped(mapBuffer, readback.deferred) {
                 val gpuTex = readback.texture.gpuTexture as WgpuTextureResource
                 val format = readback.texture.format
                 val dst = ImageData.createBuffer(format, gpuTex.width, gpuTex.height, gpuTex.depth)
@@ -461,7 +488,7 @@ abstract class RenderBackendWgpu4k(
                         mapBuffer.unmap()
                         mapBuffer.close()
                         readback.deferred.completeExceptionally(IllegalStateException("Only 8-bit textures are read back with padded rows"))
-                        return@onSuccess
+                        return@readMapped
                     }
                     mapBuffer.getMappedRange().writeRowsInto(bytes, row, padded, rows)
                 }
@@ -475,10 +502,42 @@ abstract class RenderBackendWgpu4k(
                     is Texture3d -> readback.deferred.complete(BufferedImageData3d(dst, gpuTex.width, gpuTex.height, gpuTex.depth, format, id))
                     else -> readback.deferred.completeExceptionally(IllegalArgumentException("Unsupported texture type"))
                 }
-            }
+                }
+            }.onFailure { failed -> mapFailed(mapBuffer, readback.deferred, failed) }
         }
 
         gpuReadbacks.clear()
+    }
+
+    /**
+     * Reads a mapped buffer with [read], which lets it go and completes [deferred]; where reading it fails, the buffer is
+     * let go all the same and the caller waiting on [deferred] told why, never left waiting.
+     */
+    private inline fun readMapped(mapBuffer: GPUBuffer, deferred: CompletableDeferred<*>, read: () -> Unit) {
+        try {
+            read()
+        } catch (failed: Exception) {
+            runCatching { mapBuffer.unmap() }
+            runCatching { mapBuffer.close() }
+            deferred.completeExceptionally(IllegalStateException("What the GPU mapped could not be read back", failed))
+        }
+    }
+
+    /**
+     * Every readback asked for, failed as [failed]: each map buffer let go and each caller told why, and none tried again.
+     */
+    private fun failReadbacks(failed: Throwable) {
+        gpuReadbacks.forEach { readback ->
+            readback.mapBuffer?.let { runCatching { it.close() } }
+            readback.deferred.completeExceptionally(failed)
+        }
+        gpuReadbacks.clear()
+    }
+
+    /** A map that failed: its buffer let go, and the caller waiting on what it would have read told why. */
+    private fun mapFailed(mapBuffer: GPUBuffer, deferred: CompletableDeferred<*>, failed: Throwable) {
+        mapBuffer.close()
+        deferred.completeExceptionally(IllegalStateException("The GPU did not map what was read back", failed))
     }
 
     override fun createBuffer(descriptor: GPUBufferDescriptor, info: String?): GpuBufferWgpu {
@@ -500,17 +559,21 @@ abstract class RenderBackendWgpu4k(
         return WgpuTextureResource(descriptor, device.createTexture(descriptor))
     }
 
-    private interface GpuReadback
+    /** Something asked to be read back: the buffer it is copied to for mapping, once it is, and its caller's deferred. */
+    private interface GpuReadback {
+        val mapBuffer: GPUBuffer?
+        val deferred: CompletableDeferred<*>
+    }
 
-    private class ReadbackStorageBuffer(val storage: GpuBuffer, val deferred: CompletableDeferred<Unit>, val resultBuffer: Buffer) : GpuReadback {
-        var mapBuffer: GPUBuffer? = null
+    private class ReadbackStorageBuffer(val storage: GpuBuffer, override val deferred: CompletableDeferred<Unit>, val resultBuffer: Buffer) : GpuReadback {
+        override var mapBuffer: GPUBuffer? = null
     }
 
     /** [bytes] rounded up to the 256 a texture copy's rows must be apart. */
     private fun paddedRow(bytes: Int): Int = (bytes + COPY_ROW_ALIGNMENT - 1) / COPY_ROW_ALIGNMENT * COPY_ROW_ALIGNMENT
 
-    private class ReadbackTexture(val texture: Texture<*>, val deferred: CompletableDeferred<ImageData>) : GpuReadback {
-        var mapBuffer: GPUBuffer? = null
+    private class ReadbackTexture(val texture: Texture<*>, override val deferred: CompletableDeferred<ImageData>) : GpuReadback {
+        override var mapBuffer: GPUBuffer? = null
     }
 
     data class WebGpuShaderCode(
