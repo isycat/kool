@@ -19,6 +19,12 @@ interface SharedFrames {
     /** The consumer no longer reads [picture]: it signalled its done semaphore in work it submitted. */
     fun release(picture: Picture)
 
+    /**
+     * Told, on a thread of the GPU's, how long the GPU took to finish each picture after its drawing was submitted: the
+     * picture's GPU time as a frame rate's readout shows it, measured only while one listens. Null: nothing measured.
+     */
+    var gpuTimes: ((nanos: Long) -> Unit)?
+
     interface Picture {
         val width: Int
         val height: Int

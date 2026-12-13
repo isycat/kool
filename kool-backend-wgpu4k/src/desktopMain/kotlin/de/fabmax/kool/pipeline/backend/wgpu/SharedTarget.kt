@@ -6,7 +6,13 @@ import de.fabmax.kool.platform.headless.HeadlessWindow
 import de.fabmax.kool.platform.headless.SharedFrames
 import ffi.NativeAddress
 import io.ygdrasil.webgpu.*
+import ffi.MemoryAllocator
+import io.ygdrasil.wgpu.WGPUCallbackMode_AllowSpontaneous
+import io.ygdrasil.wgpu.WGPUQueueWorkDoneCallback
+import io.ygdrasil.wgpu.WGPUQueueWorkDoneCallbackInfo
 import io.ygdrasil.wgpu.WGPUTexture
+import io.ygdrasil.wgpu.wgpuDevicePoll
+import io.ygdrasil.wgpu.wgpuQueueOnSubmittedWorkDone
 import io.ygdrasil.wgpu.WGPUTextureFormat_RGBA8Unorm
 import java.lang.foreign.Arena
 import java.lang.foreign.FunctionDescriptor
@@ -160,6 +166,7 @@ internal class SharedTarget(
         drawing = null
         // After the frame's own submission, on the same queue.
         picture.handOver()
+        gpuTimes?.let { told -> doneTimes.submitted(device() as Device, told) }
         synchronized(lock) {
             // The one finished before and never taken is drawn into next, after its own ready semaphore.
             pictures.forEach { if (it !== picture && it.state == State.FINISHED) it.state = State.FREE }
@@ -185,7 +192,12 @@ internal class SharedTarget(
         }
     }
 
+    @Volatile override var gpuTimes: ((nanos: Long) -> Unit)? = null
+
+    private val doneTimes by lazy { DoneTimes() }
+
     override fun close() {
+        doneTimes.takeIf { gpuTimes != null }?.close()
         val all = synchronized(lock) {
             (pictures + retiredShown + released).also {
                 pictures = emptyList()
@@ -194,6 +206,67 @@ internal class SharedTarget(
             }
         }
         all.forEach { it.free() }
+    }
+
+    /**
+     * When the GPU finishes each picture's work: wgpu tells it by a callback once the queue's work submitted before it is
+     * done, which runs as the device is polled. A thread of its own polls without waiting while pictures are being
+     * finished, every [POLL_NANOS], and sleeps while none is: work for each picture drawn, none while nothing is. One
+     * callback serves every picture, as the queue finishes its work in the order it was submitted.
+     */
+    private class DoneTimes {
+        private val memory = MemoryAllocator()
+        private val submittedAt = java.util.concurrent.ConcurrentLinkedQueue<Long>()
+        @Volatile private var told: ((Long) -> Unit)? = null
+        @Volatile private var polled: Device? = null
+        @Volatile private var closed = false
+        private val pending = java.util.concurrent.Semaphore(0)
+
+        private val callback = WGPUQueueWorkDoneCallback.allocate(memory) { _, _, _ ->
+            val at = submittedAt.poll()
+            if (at != null) told?.invoke(System.nanoTime() - at)
+        }
+        private val info = WGPUQueueWorkDoneCallbackInfo.allocate(memory).apply {
+            mode = WGPUCallbackMode_AllowSpontaneous
+            this.callback = this@DoneTimes.callback
+            userdata2 = this@DoneTimes.callback.handler
+        }
+
+        private val poller = Thread.ofPlatform().daemon().name("kool GPU done").start {
+            while (!closed) {
+                pending.acquireUninterruptibly()
+                pending.release()
+                if (closed) break
+                polled?.let { wgpuDevicePoll(it.handler, false, null) }
+                if (submittedAt.isEmpty()) {
+                    pending.drainPermits()
+                    // One submitted as the permits went is polled for still.
+                    if (submittedAt.isNotEmpty()) pending.release()
+                } else {
+                    java.util.concurrent.locks.LockSupport.parkNanos(POLL_NANOS)
+                }
+            }
+        }
+
+        /** The picture just handed over was submitted now: [told] its GPU time once the GPU has done it. */
+        fun submitted(device: Device, told: (Long) -> Unit) {
+            this.told = told
+            polled = device
+            submittedAt += System.nanoTime()
+            wgpuQueueOnSubmittedWorkDone((device.queue as Queue).handler, info)
+            pending.release()
+        }
+
+        fun close() {
+            closed = true
+            pending.release()
+            poller.join(1000)
+            memory.close()
+        }
+
+        private companion object {
+            const val POLL_NANOS = 250_000L
+        }
     }
 
     /** The patched wgpu library's calls for shared pictures (tools/wgpu-native). */
