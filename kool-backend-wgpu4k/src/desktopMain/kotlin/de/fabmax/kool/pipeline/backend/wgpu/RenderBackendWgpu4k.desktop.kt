@@ -46,15 +46,15 @@ import java.lang.foreign.MemorySegment
 internal actual fun isRenderBackendWgpu4kSupported(): Boolean = true
 
 internal actual suspend fun createRenderBackendWgpu4k(ctx: KoolContext): RenderBackendWgpu4k {
-    // Pictures are shared on Vulkan alone: an instance of its own, whatever was found ahead.
     val sharing = (KoolSystem.configJvm.windowSubsystem as? HeadlessWindowSubsystem)?.sharesFrames == true
-    val wgpu = (if (sharing) null else WgpuAhead.take()) ?: run {
+    val ahead = WgpuAhead.take(sharing)
+    val wgpu = ahead ?: run {
         LibraryLoader.load()
-        createInstance(if (sharing) WGPUInstanceBackend.Vulkan else backendFromEnv()) ?: error("fail to wgpu instance")
+        createInstance(backendFor(sharing)) ?: error("fail to wgpu instance")
     }
     WgpuReport.instance = wgpu.handler.handler.handler
     return when (val subsystem = KoolSystem.configJvm.windowSubsystem) {
-        is HeadlessWindowSubsystem -> headlessBackend(ctx, wgpu, subsystem)
+        is HeadlessWindowSubsystem -> headlessBackend(ctx, wgpu, subsystem, ahead?.let { WgpuAhead.takeAdapter() })
         is GlfwWindowSubsystem -> windowBackend(ctx, wgpu, subsystem)
         is SwingWindowSubsystem -> canvasBackend(ctx, wgpu, subsystem)
         else -> error("Wgpu backend requires the GLFW, the Swing or the headless window subsystem")
@@ -72,6 +72,9 @@ internal fun backendFromEnv(): WGPUInstanceBackend? = when (System.getenv("WGPU_
     "gl", "gles", "opengl" -> WGPUInstanceBackend.GL
     else -> null
 }
+
+/** The backend a context's instance is made for: pictures are shared on Vulkan alone. */
+internal fun backendFor(sharing: Boolean): WGPUInstanceBackend? = if (sharing) WGPUInstanceBackend.Vulkan else backendFromEnv()
 
 private suspend fun windowBackend(ctx: KoolContext, wgpu: WGPU, glfw: GlfwWindowSubsystem): RenderBackendWgpu4k {
     val glfwWindow = glfw.createWindow(ClientApi.UNMANAGED, null, ctx as Lwjgl3Context) as GlfwWindow
@@ -141,9 +144,15 @@ private fun clientSizeOf(hwnd: Long): Vec2i? {
 
 /**
  * Renders without a window: into an offscreen texture, read back for the headless subsystem's listeners, or into
- * pictures shared with the interface that shows them ([HeadlessWindowSubsystem.sharesFrames]).
+ * pictures shared with the interface that shows them ([HeadlessWindowSubsystem.sharesFrames]), on the adapter found
+ * [ahead] where one was.
  */
-private fun headlessBackend(ctx: KoolContext, wgpu: WGPU, subsystem: HeadlessWindowSubsystem): RenderBackendWgpu4k {
+private fun headlessBackend(
+    ctx: KoolContext,
+    wgpu: WGPU,
+    subsystem: HeadlessWindowSubsystem,
+    ahead: io.ygdrasil.webgpu.Adapter?,
+): RenderBackendWgpu4k {
     val window = subsystem.createWindow(ClientApi.UNMANAGED, null, ctx as Lwjgl3Context) as HeadlessWindow
     lateinit var backend: RenderBackendWgpu4k
     val target = if (subsystem.sharesFrames) {
@@ -153,7 +162,7 @@ private fun headlessBackend(ctx: KoolContext, wgpu: WGPU, subsystem: HeadlessWin
     }
     backend = DesktopRenderBackendWgpu4kWebGpu(ctx, WgpuSurface(target), KoolSystem.configJvm.numSamples) {
         // No surface to be compatible with: any adapter that can render will do.
-        wgpu.requestAdapter(NativeSurface(WGPUSurface(NativeAddress(MemorySegment.NULL)))) ?: error("no WebGPU adapter on this machine")
+        ahead ?: wgpu.requestAdapter(NativeSurface(WGPUSurface(NativeAddress(MemorySegment.NULL)))) ?: error("no WebGPU adapter on this machine")
     }
     return backend
 }

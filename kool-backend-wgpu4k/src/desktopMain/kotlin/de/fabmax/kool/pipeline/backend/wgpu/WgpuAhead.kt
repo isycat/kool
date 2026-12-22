@@ -22,6 +22,11 @@ object WgpuAhead {
     @Volatile private var started: Thread? = null
     @Volatile private var made: WGPU? = null
     @Volatile private var found: Adapter? = null
+    private var shared = false
+
+    /** Whether a context took both the instance and the adapter made ahead, so neither was asked for twice. */
+    @Volatile var used = false
+        private set
 
     /** When it was started and when it had made all, on [System.nanoTime]'s clock; 0 until then. */
     @Volatile var startedAt = 0L
@@ -30,15 +35,19 @@ object WgpuAhead {
     @Volatile var madeAt = 0L
         private set
 
-    /** Starts it, once: called as early as the application can. */
+    /**
+     * Starts it, once: called as early as the application can. [sharing] where the first context shares its pictures
+     * with the interface that shows them, which it does on Vulkan alone.
+     */
     @Synchronized
-    fun start() {
+    fun start(sharing: Boolean = false) {
         if (started != null) return
+        shared = sharing
         startedAt = System.nanoTime()
         started = thread(name = "wgpu ahead", isDaemon = true) {
             runCatching {
                 LibraryLoader.load()
-                val wgpu = createInstance(backendFromEnv()) ?: return@runCatching
+                val wgpu = createInstance(backendFor(sharing)) ?: return@runCatching
                 // Kept for the surface, which takes it where it can present with it: asking again took most of the context's making.
                 found = wgpu.requestAdapter(NativeSurface(WGPUSurface(NativeAddress(MemorySegment.NULL))))
                 made = wgpu
@@ -47,15 +56,21 @@ object WgpuAhead {
         }
     }
 
-    /** The instance made ahead, taken once, waiting for it where it is being made; null where none was started or made. */
+    /**
+     * The instance made ahead, taken once, waiting for it where it is being made; null where none was started or made,
+     * or where it was made for contexts [sharing] their pictures and this one does not, or the other way round.
+     */
     @Synchronized
-    internal fun take(): WGPU? {
-        val maker = started ?: return null
+    internal fun take(sharing: Boolean): WGPU? {
+        val maker = started?.takeIf { shared == sharing } ?: return null
         maker.join()
         return made.also { made = null }
     }
 
-    /** The adapter found ahead, taken once, after [take]; null where none was found or it was taken. */
+    /** The adapter found ahead, taken once, by who took its instance ([take]); null where none was found or it was taken. */
     @Synchronized
-    internal fun takeAdapter(): Adapter? = found.also { found = null }
+    internal fun takeAdapter(): Adapter? = found.also {
+        if (it != null) used = true
+        found = null
+    }
 }
