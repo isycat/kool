@@ -88,6 +88,9 @@ abstract class RenderBackendWgpu4k(
     override lateinit var device: GPUDevice
         protected set
 
+    /** Whether the device is lost: nothing is drawn from then on. False where the platform can't say. */
+    open val isLost: Boolean get() = false
+
     val canvasFormat: GPUTextureFormat
         get() = surface.format
 
@@ -256,6 +259,7 @@ abstract class RenderBackendWgpu4k(
     protected suspend fun renderFrameSuspending(frameData: FrameData, ctx: KoolContext) {
         BackendStats.resetPerFrameCounts()
         isLastFramePresented = false
+        if (isLost) return failReadbacks(IllegalStateException("The GPU device is lost"))
         // Before anything is encoded: the screen pass sizes its own attachments from the texture it is given.
         if (!acquireSurfaceTexture()) {
             framesSkipped++
@@ -286,7 +290,7 @@ abstract class RenderBackendWgpu4k(
             }
 
             surface.present()
-            isLastFramePresented = true
+            isLastFramePresented = !isLost
         } finally {
             // A frame that failed leaves nothing behind for the next: no pass open, no texture of the surface held.
             if (!isLastFramePresented) {
@@ -526,7 +530,7 @@ abstract class RenderBackendWgpu4k(
     /**
      * Every readback asked for, failed as [failed]: each map buffer let go and each caller told why, and none tried again.
      */
-    private fun failReadbacks(failed: Throwable) {
+    protected fun failReadbacks(failed: Throwable) {
         gpuReadbacks.forEach { readback ->
             readback.mapBuffer?.let { runCatching { it.close() } }
             readback.deferred.completeExceptionally(failed)

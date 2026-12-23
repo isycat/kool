@@ -37,11 +37,14 @@ object KoolSystem {
     internal fun onContextCreated(ctx: KoolContext) {
         defaultContext = ctx
 
-        ctx.onShutdown += {
-            initConfig = null
-            isInitialized = false
-            BackendStats.onDestroy()
-        }
+        ctx.onShutdown += { reset() }
+    }
+
+    /** Ready to be initialized anew, with any configuration: its context is shut down, or could not be made. */
+    internal fun reset() {
+        initConfig = null
+        isInitialized = false
+        BackendStats.onDestroy()
     }
 
     fun requireContext(): KoolContext {

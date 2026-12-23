@@ -43,14 +43,41 @@ fun KoolApplication(ctx: Lwjgl3Context, appBlock: suspend KoolApplication.() -> 
     ctx.run()
 }
 
+/**
+ * Lets go of [ctx], whose GPU device is lost ([RenderBackendJvm.isLost]): its shutdown handlers run, and [createContext]
+ * can make another, on a window subsystem of its own. Nothing made with it can be drawn with again. Called on the thread
+ * that renders.
+ */
+fun closeContext(ctx: Lwjgl3Context) = DesktopImpl.closeContext(ctx)
+
 private object DesktopImpl {
     private val isCreated = atomic(false)
     private lateinit var ctx: Lwjgl3Context
 
     suspend fun createContext(): Lwjgl3Context {
         check(!isCreated.getAndSet(true)) { "Context was already created" }
-        ctx = Lwjgl3Context()
+        var made = false
+        try {
+            ctx = Lwjgl3Context()
+            made = true
+        } finally {
+            // One that could not be made leaves the way free for another, as once a driver has started again.
+            if (!made) {
+                KoolSystem.reset()
+                isCreated.value = false
+            }
+        }
         return ctx
+    }
+
+    fun closeContext(closed: Lwjgl3Context) {
+        check(isCreated.value && ctx === closed) { "Not the context in use" }
+        try {
+            closed.onShutdown.updated().forEach { it(closed) }
+            closed.backend.letGo()
+        } finally {
+            isCreated.value = false
+        }
     }
 }
 

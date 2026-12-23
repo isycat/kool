@@ -18,6 +18,7 @@ import de.fabmax.kool.platform.navigator
 import de.fabmax.kool.scene.Scene
 import de.fabmax.kool.util.*
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Deferred
 import kotlinx.coroutines.await
 import org.khronos.webgl.*
 import org.w3c.dom.HTMLCanvasElement
@@ -60,6 +61,14 @@ actual class RenderBackendWebGpu(val ctx: WasmContext) : RenderBackend {
     private var renderSize = Vec2i(canvas.width, canvas.height)
 
     private val gpuReadbacks = mutableListOf<GpuReadback>()
+
+    private val _lost = CompletableDeferred<String>()
+
+    /**
+     * Completes with what the browser says once the device is lost. Nothing is drawn from then on, and nothing says so
+     * otherwise: the context is let go ([de.fabmax.kool.closeContext]) and another made, on another canvas.
+     */
+    val lost: Deferred<String> get() = _lost
 
     override actual val frameGpuTime: Duration = 0.0.seconds
 
@@ -110,6 +119,11 @@ actual class RenderBackendWebGpu(val ctx: WasmContext) : RenderBackend {
         try {
             val deviceDesc = GPUDeviceDescriptor(requiredFeatures)
             _device = adapter.requestDevice(deviceDesc).await()
+            device.lost.then { info ->
+                logE { "WebGPU device lost (${info.reason}): ${info.message}" }
+                _lost.complete("${info.reason}: ${info.message}")
+                info
+            }
         } catch (e: Exception) {
             logE { "requestDevice() failed: $e" }
             return false

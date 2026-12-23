@@ -32,13 +32,19 @@ actual fun Double.toString(precision: Int): String {
 val KoolSystem.configWasm: KoolConfigWasm get() = config as KoolConfigWasm
 
 /**
- * Creates a new [KoolContext] with the given [KoolConfigWasm]. Notice that there can only be one [KoolContext], calling
- * this method multiple times is an error.
+ * Creates a new [KoolContext] with the given [KoolConfigWasm]. Notice that there can only be one [KoolContext] at a time:
+ * calling this method again is an error until the last one is let go ([closeContext]).
  */
 suspend fun createContext(config: KoolConfigWasm = KoolConfigWasm()): WasmContext {
     KoolSystem.initialize(config)
     return WasmImpl.createContext()
 }
+
+/**
+ * Lets go of [ctx], whose GPU device is lost: its shutdown handlers run, and [createContext] can make another. Nothing
+ * made with it can be drawn with again; what a new context draws is made anew.
+ */
+fun closeContext(ctx: WasmContext) = WasmImpl.closeContext(ctx)
 
 fun KoolApplication(config: KoolConfigWasm = KoolConfigWasm(), appBlock: suspend KoolApplication.() -> Unit) {
     ApplicationScope.launch {
@@ -70,6 +76,12 @@ internal object WasmImpl {
         check(ctx == null) { "Context was already created (multi-context is not yet supported)" }
         ctx = WasmContext()
         return ctx!!
+    }
+
+    fun closeContext(closed: WasmContext) {
+        check(ctx === closed) { "Not the context in use" }
+        closed.onShutdown.updated().forEach { it(closed) }
+        ctx = null
     }
 }
 

@@ -26,6 +26,7 @@ import de.fabmax.kool.util.logD
 import de.fabmax.kool.util.logI
 import ffi.LibraryLoader
 import ffi.NativeAddress
+import io.ygdrasil.webgpu.Device
 import io.ygdrasil.webgpu.GPUAdapter
 import io.ygdrasil.webgpu.NativeSurface
 import io.ygdrasil.webgpu.WGPU
@@ -182,6 +183,14 @@ internal class DesktopRenderBackendWgpu4kWebGpu(
         get() = surface.target.window
 
     override val isAsyncRendering: Boolean = KoolSystem.configJvm.asyncSceneUpdate
+
+    override val isLost: Boolean get() = DeviceLoss.isLost(device as Device)
+
+    // The device itself is kept: the interface may hold a picture of it still, which it hands back later.
+    override fun letGo() {
+        failReadbacks(IllegalStateException("The GPU device is lost"))
+        surface.close()
+    }
 
     override fun renderFrame(frameData: FrameData, ctx: KoolContext) {
         runBlocking { renderFrameSuspending(frameData, ctx) }

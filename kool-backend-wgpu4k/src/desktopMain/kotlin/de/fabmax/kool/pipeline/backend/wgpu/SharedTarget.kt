@@ -96,6 +96,7 @@ internal class SharedTarget(
             readyOwed = true
         }
 
+        /** Frees it, on the drawing thread, or once the target is closed on whichever hands it back last. */
         fun free() {
             val waits = (if (doneOwed) 1 else 0) or (if (readyOwed) 2 else 0)
             Calls.free.invokeWithArguments(made, waits)
@@ -188,24 +189,36 @@ internal class SharedTarget(
             check(given.state == State.SHOWN) { "a shared picture released that was not shown" }
             given.state = State.FREE
             given.doneOwed = true
-            if (retiredShown.remove(given)) released += given
+            if (!retiredShown.remove(given)) return
+            if (!closed) {
+                released += given
+                return
+            }
         }
+        given.free()
     }
 
     @Volatile override var gpuTimes: ((nanos: Long) -> Unit)? = null
 
-    private val doneTimes by lazy { DoneTimes() }
+    private val timing = lazy { DoneTimes() }
+    private val doneTimes by timing
 
+    // Guarded by the lock.
+    private var closed = false
+
+    /** Frees every picture but the one the interface shows, which goes once it is handed back ([release]). */
     override fun close() {
-        doneTimes.takeIf { gpuTimes != null }?.close()
-        val all = synchronized(lock) {
-            (pictures + retiredShown + released).also {
-                pictures = emptyList()
-                retiredShown.clear()
-                released.clear()
-            }
+        gpuTimes = null
+        if (timing.isInitialized()) doneTimes.close()
+        val gone = synchronized(lock) {
+            closed = true
+            pictures.forEach { it.retired = true }
+            val (shown, rest) = pictures.partition { it.state == State.SHOWN }
+            retiredShown += shown
+            pictures = emptyList()
+            (rest + released).also { released.clear() }
         }
-        all.forEach { it.free() }
+        gone.forEach { it.free() }
     }
 
     /**

@@ -87,6 +87,9 @@ external interface GPUDevice : JsAny {
     val limits: GPUSupportedLimits
     val queue: GPUQueue
 
+    /** Resolves once the device is lost: destroyed, or its GPU, driver or browser process stopped. Nothing it is asked for is done from then on. */
+    val lost: Promise<GPUDeviceLostInfo>
+
     fun createBuffer(descriptor: GPUBufferDescriptor): GPUBuffer
     fun createBindGroupLayout(descriptor: GPUBindGroupLayoutDescriptor): GPUBindGroupLayout
     fun createPipelineLayout(descriptor: GPUPipelineLayoutDescriptor): GPUPipelineLayout
@@ -98,6 +101,11 @@ external interface GPUDevice : JsAny {
     fun createShaderModule(descriptor: GPUShaderModuleDescriptor): GPUShaderModule
     fun createSampler(descriptor: GPUSamplerDescriptor): GPUSampler
     fun createTexture(descriptor: GPUTextureDescriptor): GPUTexture
+}
+
+external interface GPUDeviceLostInfo : JsAny {
+    val reason: String
+    val message: String
 }
 
 external class GPUExternalTexture : GPUBindingResource
